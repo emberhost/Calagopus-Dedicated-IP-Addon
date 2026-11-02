@@ -130,9 +130,6 @@ function PoolRow({ pool, onChanged }: { pool: ClientPool; onChanged: () => void 
             {pool.stats.assigned_to_server}
             {pool.allocation_limit > 0 ? ` of ${pool.allocation_limit}` : ''} assigned
           </div>
-          <div className='text-(--mantine-color-dimmed)'>
-            {pool.allocation_limit > 0 ? `Limit ${pool.allocation_limit}` : 'Unlimited'}
-          </div>
         </div>
       </Group>
 
