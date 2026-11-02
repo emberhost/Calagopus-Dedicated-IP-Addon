@@ -1,6 +1,6 @@
 import { faNetworkWired, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { Badge, Group, NumberInput, Progress, Stack, Table } from '@mantine/core';
+import { Badge, Group, NumberInput, Stack, Table } from '@mantine/core';
 import { useCallback, useEffect, useState } from 'react';
 import { httpErrorToHuman } from '@/api/axios.ts';
 import Button from '@/elements/buttons/Button.tsx';
@@ -18,7 +18,7 @@ import {
   getServerAllocations,
 } from './api.ts';
 
-function PoolCard({ pool, onChanged }: { pool: ClientPool; onChanged: () => void }) {
+function PoolRow({ pool, onChanged }: { pool: ClientPool; onChanged: () => void }) {
   const { addToast } = useToast();
   const server = useServerStore((state) => state.server);
   const canCreate = useServerCan('allocations.create');
@@ -58,17 +58,14 @@ function PoolCard({ pool, onChanged }: { pool: ClientPool; onChanged: () => void
         </div>
         <div className='text-right text-sm'>
           <div>
-            {pool.stats.assigned_to_server} assigned · {pool.stats.available} free
+            {pool.stats.assigned_to_server}{' '}
+            {pool.allocation_limit > 0 ? `of ${pool.allocation_limit}` : ''} assigned
           </div>
           <div className='text-(--mantine-color-dimmed)'>
-            {pool.allocation_limit > 0
-              ? `Limit ${pool.allocation_limit}`
-              : `${pool.stats.total} ports in pool`}
+            {pool.allocation_limit > 0 ? `Limit ${pool.allocation_limit}` : 'Unlimited'}
           </div>
         </div>
       </Group>
-
-      <Progress value={Math.min(100, pool.stats.usage_percent)} size='sm' />
 
       {canCreate && (
         <Group gap='xs' align='end'>
@@ -90,10 +87,10 @@ function PoolCard({ pool, onChanged }: { pool: ClientPool; onChanged: () => void
 }
 
 /**
- * Rendered on the server Network page. Shows nothing unless the server actually
- * has a dedicated IP pool assigned to it.
+ * Rendered above the allocations table on the server Network page. Shows nothing
+ * unless the server actually has a dedicated IP pool assigned to it.
  */
-export default function DedicatedPoolsPanel() {
+export default function DedicatedIpsSection() {
   const { addToast } = useToast();
   const server = useServerStore((state) => state.server);
   const canRead = useServerCan('allocations.read');
@@ -143,23 +140,13 @@ export default function DedicatedPoolsPanel() {
   };
 
   return (
-    <Stack gap='md'>
-      {pools.map((pool) => (
-        <TitleCard
-          key={pool.id}
-          title={pool.ip_alias ?? pool.ip}
-          icon={<FontAwesomeIcon icon={faNetworkWired} />}
-        >
-          <PoolCard pool={pool} onChanged={reload} />
-        </TitleCard>
-      ))}
+    <TitleCard title='Dedicated IP' icon={<FontAwesomeIcon icon={faNetworkWired} />}>
+      <Stack gap='md'>
+        {pools.map((pool) => (
+          <PoolRow key={pool.id} pool={pool} onChanged={reload} />
+        ))}
 
-      <TitleCard title='Dedicated allocations' icon={<FontAwesomeIcon icon={faNetworkWired} />}>
-        {dedicatedAllocations.length === 0 ? (
-          <p className='text-sm text-(--mantine-color-dimmed)'>
-            No allocations have been created from these pools yet.
-          </p>
-        ) : (
+        {dedicatedAllocations.length > 0 && (
           <Table>
             <Table.Thead>
               <Table.Tr>
@@ -181,7 +168,12 @@ export default function DedicatedPoolsPanel() {
                     {allocation.uuid === primaryAllocation ? (
                       <Badge variant='light'>Primary</Badge>
                     ) : canDelete ? (
-                      <Button size='xs' variant='light' color='red' onClick={() => release(allocation)}>
+                      <Button
+                        size='xs'
+                        variant='light'
+                        color='red'
+                        onClick={() => release(allocation)}
+                      >
                         <FontAwesomeIcon icon={faTrash} /> Remove
                       </Button>
                     ) : null}
@@ -191,7 +183,7 @@ export default function DedicatedPoolsPanel() {
             </Table.Tbody>
           </Table>
         )}
-      </TitleCard>
-    </Stack>
+      </Stack>
+    </TitleCard>
   );
 }
