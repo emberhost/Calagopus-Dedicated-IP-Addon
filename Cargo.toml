@@ -1,0 +1,23 @@
+[package]
+name = "dev_andyishereboi_dedicatedallocationpool"
+description = "Dedicated IP allocation pools for client servers (port of the Blueprint addon by NaysKutzu)."
+authors = ["andyishereboi"]
+version = "1.0.0"
+edition = { workspace = true }
+
+[dependencies]
+shared = { workspace = true }
+async-trait = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { workspace = true }
+utoipa = { workspace = true }
+utoipa-axum = { workspace = true }
+compact_str = { workspace = true }
+chrono = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+semver = { workspace = true }

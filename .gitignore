@@ -1,0 +1,7 @@
+target/
+dist/
+node_modules/
+.DS_Store
+.idea/
+.vscode/
+*.c7s.zip
