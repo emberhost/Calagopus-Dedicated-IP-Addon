@@ -104,9 +104,6 @@ export const deletePool = async (id: number) => {
   await axiosInstance.delete(`${ADMIN_BASE}/${id}`);
 };
 
-const poolCache = new Map<string, ClientPool[]>();
-const poolRequests = new Map<string, Promise<ClientPool[]>>();
-
 export const getClientPools = async (
   uuid: string,
 ): Promise<{
@@ -115,74 +112,7 @@ export const getClientPools = async (
   primary_allocation_uuid: string | null;
 }> => {
   const { data } = await axiosInstance.get(clientBase(uuid));
-  poolCache.set(uuid, data.pools);
   return data;
-};
-
-export const loadPools = (uuid: string): Promise<ClientPool[]> => {
-  const cached = poolCache.get(uuid);
-  if (cached) {
-    return Promise.resolve(cached);
-  }
-
-  const pending = poolRequests.get(uuid);
-  if (pending) {
-    return pending;
-  }
-
-  const request = getClientPools(uuid)
-    .then((data) => data.pools)
-    .catch(() => [])
-    .finally(() => poolRequests.delete(uuid));
-
-  poolRequests.set(uuid, request);
-  return request;
-};
-
-const allocationListUrl = /^\/api\/client\/servers\/([^/]+)\/allocations(\?|$)/;
-
-const isDedicatedAllocation = (pools: ClientPool[], allocation: { ip: string; port: number }) =>
-  pools.some(
-    (pool) =>
-      pool.ip === allocation.ip &&
-      pool.port_ranges.some(
-        (range) => allocation.port >= range.start && allocation.port <= range.end,
-      ),
-  );
-
-export const serverUuidForAllocationList = (url: string | undefined): string | null => {
-  const match = (url ?? '').match(allocationListUrl);
-  return match ? match[1] : null;
-};
-
-/**
- * Removes dedicated allocations from the Panel's own allocations list so they
- * only appear in the dedicated IP table.
- */
-export const hideDedicatedFromAllocationList = (response: {
-  config?: { url?: string };
-  data?: {
-    allocations?: { data?: { ip: string; port: number }[]; total?: number };
-  };
-}): void => {
-  const uuid = serverUuidForAllocationList(response?.config?.url);
-  if (!uuid) {
-    return;
-  }
-
-  const pools = poolCache.get(uuid);
-  const listing = response?.data?.allocations;
-  if (!pools?.length || !listing?.data) {
-    return;
-  }
-
-  const before = listing.data.length;
-  listing.data = listing.data.filter((allocation) => !isDedicatedAllocation(pools, allocation));
-
-  const removed = before - listing.data.length;
-  if (removed > 0 && typeof listing.total === 'number') {
-    listing.total = Math.max(0, listing.total - removed);
-  }
 };
 
 export const createDedicatedAllocation = async (uuid: string, poolId: number, port: number) => {

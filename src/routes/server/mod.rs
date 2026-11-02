@@ -279,7 +279,7 @@ mod delete {
         permissions: GetPermissionManager,
         server: GetServer,
         activity_logger: GetServerActivityLogger,
-        Path(allocation_uuid): Path<uuid::Uuid>,
+        Path((_server_uuid, allocation_uuid)): Path<(uuid::Uuid, uuid::Uuid)>,
     ) -> ApiResponseResult {
         permissions.has_server_permission("allocations.delete")?;
 
