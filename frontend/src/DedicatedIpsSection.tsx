@@ -186,8 +186,18 @@ function Section() {
     return null;
   }
 
-  const dedicatedIps = new Set(pools.map((pool) => pool.ip));
-  const dedicatedAllocations = allocations.filter((allocation) => dedicatedIps.has(allocation.ip));
+  // An allocation counts as dedicated when it sits on a pool IP *and* inside that
+  // pool's port ranges — matching the backend, which always checks both.
+  const isDedicated = (allocation: ServerAllocation) =>
+    pools.some(
+      (pool) =>
+        pool.ip === allocation.ip &&
+        pool.port_ranges.some(
+          (range) => allocation.port >= range.start && allocation.port <= range.end,
+        ),
+    );
+
+  const dedicatedAllocations = allocations.filter(isDedicated);
 
   const release = (allocation: ServerAllocation) => {
     if (!window.confirm(`Remove the allocation ${allocation.ip}:${allocation.port}?`)) {
