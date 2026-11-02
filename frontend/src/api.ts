@@ -55,6 +55,9 @@ export interface ServerAllocation {
   ip: string;
   ip_alias: string | null;
   port: number;
+  notes: string | null;
+  is_primary: boolean;
+  created: string;
 }
 
 export const formatPortRange = (range: PortRange) =>

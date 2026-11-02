@@ -1,7 +1,8 @@
-import { faNetworkWired, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faNetworkWired, faPlus, faStar, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { Badge, Group, NumberInput, Stack, Table } from '@mantine/core';
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { httpErrorToHuman } from '@/api/axios.ts';
 import Button from '@/elements/buttons/Button.tsx';
 import TitleCard from '@/elements/TitleCard.tsx';
@@ -17,6 +18,74 @@ import {
   getClientPools,
   getServerAllocations,
 } from './api.ts';
+
+const HOST_ID = 'ember-dedicated-ips-host';
+
+/**
+ * The extension API only offers slots above (prepended content) or below
+ * (appended content) the whole page, but the dedicated table belongs between
+ * the network tabs and the allocations table. So a placeholder is inserted
+ * after the tabs at runtime and the section is rendered into it with a portal.
+ * If the tabs are not found (panel markup changed), nothing is rendered.
+ */
+function useAnchorHost(id: string, anchorSelector: string): HTMLElement | null {
+  const [host, setHost] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    let observer: MutationObserver | undefined;
+
+    const attach = () => {
+      const anchor = document.querySelector(anchorSelector);
+      if (!anchor) {
+        return false;
+      }
+
+      let element = document.getElementById(id);
+      if (!element) {
+        element = document.createElement('div');
+        element.id = id;
+        element.className = 'mb-4';
+        anchor.after(element);
+      }
+
+      setHost(element);
+      return true;
+    };
+
+    if (!attach()) {
+      observer = new MutationObserver(() => {
+        if (attach()) {
+          observer?.disconnect();
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    return () => {
+      observer?.disconnect();
+      document.getElementById(id)?.remove();
+      setHost(null);
+    };
+  }, [id, anchorSelector]);
+
+  return host;
+}
+
+function relativeTime(value: string): string {
+  const then = new Date(value).getTime();
+  if (Number.isNaN(then)) {
+    return '—';
+  }
+
+  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'} ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
+}
 
 function PoolRow({ pool, onChanged }: { pool: ClientPool; onChanged: () => void }) {
   const { addToast } = useToast();
@@ -58,8 +127,8 @@ function PoolRow({ pool, onChanged }: { pool: ClientPool; onChanged: () => void 
         </div>
         <div className='text-right text-sm'>
           <div>
-            {pool.stats.assigned_to_server}{' '}
-            {pool.allocation_limit > 0 ? `of ${pool.allocation_limit}` : ''} assigned
+            {pool.stats.assigned_to_server}
+            {pool.allocation_limit > 0 ? ` of ${pool.allocation_limit}` : ''} assigned
           </div>
           <div className='text-(--mantine-color-dimmed)'>
             {pool.allocation_limit > 0 ? `Limit ${pool.allocation_limit}` : 'Unlimited'}
@@ -86,18 +155,13 @@ function PoolRow({ pool, onChanged }: { pool: ClientPool; onChanged: () => void 
   );
 }
 
-/**
- * Rendered above the allocations table on the server Network page. Shows nothing
- * unless the server actually has a dedicated IP pool assigned to it.
- */
-export default function DedicatedIpsSection() {
+function Section() {
   const { addToast } = useToast();
   const server = useServerStore((state) => state.server);
   const canRead = useServerCan('allocations.read');
   const canDelete = useServerCan('allocations.delete');
 
   const [pools, setPools] = useState<ClientPool[]>([]);
-  const [primaryAllocation, setPrimaryAllocation] = useState<string | null>(null);
   const [allocations, setAllocations] = useState<ServerAllocation[]>([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -110,7 +174,6 @@ export default function DedicatedIpsSection() {
     Promise.all([getClientPools(server.uuid), getServerAllocations(server.uuid)])
       .then(([poolData, allocationData]) => {
         setPools(poolData.pools);
-        setPrimaryAllocation(poolData.primary_allocation_uuid);
         setAllocations(allocationData);
       })
       .catch((err) => addToast(httpErrorToHuman(err), 'error'))
@@ -146,44 +209,78 @@ export default function DedicatedIpsSection() {
           <PoolRow key={pool.id} pool={pool} onChanged={reload} />
         ))}
 
-        {dedicatedAllocations.length > 0 && (
-          <Table>
+        <div className='overflow-hidden rounded-md border border-(--mantine-color-default-border) bg-(--mantine-color-default)'>
+          <Table verticalSpacing='sm'>
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>IP</Table.Th>
-                <Table.Th>Port</Table.Th>
-                <Table.Th>Alias</Table.Th>
-                <Table.Th />
+                <Table.Th className='w-10 py-2' />
+                <Table.Th className='font-normal! text-nowrap'>Hostname</Table.Th>
+                <Table.Th className='font-normal! text-nowrap'>Port</Table.Th>
+                <Table.Th className='font-normal! text-nowrap'>Notes</Table.Th>
+                <Table.Th className='font-normal! text-nowrap'>Created</Table.Th>
+                <Table.Th className='w-10 py-2' />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {dedicatedAllocations.map((allocation) => (
-                <Table.Tr key={allocation.uuid}>
-                  <Table.Td>
-                    <code>{allocation.ip}</code>
-                  </Table.Td>
-                  <Table.Td>{allocation.port}</Table.Td>
-                  <Table.Td>{allocation.ip_alias ?? '—'}</Table.Td>
-                  <Table.Td>
-                    {allocation.uuid === primaryAllocation ? (
-                      <Badge variant='light'>Primary</Badge>
-                    ) : canDelete ? (
-                      <Button
-                        size='xs'
-                        variant='light'
-                        color='red'
-                        onClick={() => release(allocation)}
-                      >
-                        <FontAwesomeIcon icon={faTrash} /> Remove
-                      </Button>
-                    ) : null}
+              {dedicatedAllocations.length === 0 ? (
+                <Table.Tr>
+                  <Table.Td colSpan={6} className='text-center text-(--mantine-color-dimmed)'>
+                    No dedicated allocations assigned yet.
                   </Table.Td>
                 </Table.Tr>
-              ))}
+              ) : (
+                dedicatedAllocations.map((allocation) => (
+                  <Table.Tr key={allocation.uuid}>
+                    <Table.Td className='w-10 text-center'>
+                      {allocation.is_primary && (
+                        <FontAwesomeIcon
+                          icon={faStar}
+                          className='text-(--mantine-color-yellow-text)'
+                          aria-label='Primary'
+                        />
+                      )}
+                    </Table.Td>
+                    <Table.Td className='text-nowrap'>
+                      <code>{allocation.ip}</code>
+                    </Table.Td>
+                    <Table.Td className='text-nowrap'>
+                      <code>{allocation.port}</code>
+                    </Table.Td>
+                    <Table.Td className='text-nowrap'>{allocation.notes ?? ''}</Table.Td>
+                    <Table.Td className='text-nowrap'>{relativeTime(allocation.created)}</Table.Td>
+                    <Table.Td className='w-10 text-center'>
+                      {!allocation.is_primary && canDelete && (
+                        <Button
+                          size='compact-xs'
+                          variant='subtle'
+                          color='red'
+                          onClick={() => release(allocation)}
+                        >
+                          <FontAwesomeIcon icon={faTrash} />
+                        </Button>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                ))
+              )}
             </Table.Tbody>
           </Table>
-        )}
+        </div>
       </Stack>
     </TitleCard>
   );
+}
+
+/**
+ * Rendered on the server Network page between the tabs and the allocations
+ * table. Nothing is shown unless the server has a dedicated IP pool assigned.
+ */
+export default function DedicatedIpsSection() {
+  const host = useAnchorHost(HOST_ID, '.mantine-Tabs-root');
+
+  if (!host) {
+    return null;
+  }
+
+  return createPortal(<Section />, host);
 }

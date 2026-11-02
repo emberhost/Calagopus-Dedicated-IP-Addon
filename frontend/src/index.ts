@@ -7,9 +7,10 @@ class DedicatedAllocationPoolExtension extends Extension {
   public cardComponent: React.FC | null = null;
 
   public initialize(ctx: ExtensionContext): void {
-    // Placed above the regular allocations table on the server Network page.
-    // The component renders nothing unless the server has a dedicated IP pool.
-    ctx.extensionRegistry.pages.server.network.container.prependContentComponent(DedicatedIpsSection);
+    // Mounted on the server Network page; the component itself portals into a
+    // placeholder it inserts between the network tabs and the allocations table,
+    // and renders nothing unless the server has a dedicated IP pool assigned.
+    ctx.extensionRegistry.pages.server.network.container.appendContentComponent(DedicatedIpsSection);
   }
 }
 
