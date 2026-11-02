@@ -1,4 +1,4 @@
-use super::State;
+use shared::State;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 mod post {

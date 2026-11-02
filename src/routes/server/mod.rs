@@ -1,4 +1,4 @@
-use super::State;
+use shared::State;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 mod get {
@@ -223,7 +223,7 @@ mod delete {
         permissions: GetPermissionManager,
         server: GetServer,
         activity_logger: GetServerActivityLogger,
-        Path((_, allocation_uuid)): Path<(uuid::Uuid, uuid::Uuid)>,
+        Path(allocation_uuid): Path<uuid::Uuid>,
     ) -> ApiResponseResult {
         permissions.has_server_permission("allocations.delete")?;
 

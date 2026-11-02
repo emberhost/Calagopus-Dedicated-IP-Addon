@@ -614,7 +614,7 @@ pub async fn allocate_port(
             )
             .bind(context.node_uuid)
             .bind(pool.ip)
-            .bind(pool.ip_alias)
+            .bind(pool.ip_alias.clone())
             .bind(port)
             .fetch_one(database.write())
             .await?;

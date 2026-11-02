@@ -1,4 +1,4 @@
-use shared::State;
+pub use shared::State;
 
 pub mod admin;
 pub mod server;

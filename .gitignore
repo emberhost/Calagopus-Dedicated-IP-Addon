@@ -5,3 +5,4 @@ node_modules/
 .idea/
 .vscode/
 *.c7s.zip
+frontend/tsconfig.json
