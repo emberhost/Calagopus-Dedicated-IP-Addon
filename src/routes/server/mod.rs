@@ -24,9 +24,22 @@ mod get {
     }
 
     #[derive(ToSchema, Serialize)]
+    struct ResponseAllocation {
+        uuid: uuid::Uuid,
+        ip: String,
+        ip_alias: Option<String>,
+        port: i32,
+        notes: Option<String>,
+        is_primary: bool,
+        created: chrono::DateTime<chrono::Utc>,
+    }
+
+    #[derive(ToSchema, Serialize)]
     struct Response {
         #[schema(inline)]
         pools: Vec<ResponsePool>,
+        #[schema(inline)]
+        allocations: Vec<ResponseAllocation>,
         primary_allocation_uuid: Option<uuid::Uuid>,
     }
 
@@ -48,6 +61,48 @@ mod get {
             .await?
             .ok_or_else(|| anyhow::anyhow!("server not found"))?;
 
+        let rows = sqlx::query(
+            r#"
+            SELECT na.uuid, na.ip, na.ip_alias, na.port, sa.notes, sa.created
+            FROM server_allocations sa
+            JOIN node_allocations na ON na.uuid = sa.allocation_uuid
+            WHERE sa.server_uuid = $1
+            ORDER BY na.port ASC
+            "#,
+        )
+        .bind(server.uuid)
+        .fetch_all(state.database.read())
+        .await?;
+
+        let mut allocations = Vec::new();
+        for row in rows {
+            use sqlx::Row as _;
+
+            let ip: sqlx::types::ipnetwork::IpNetwork = row.try_get("ip")?;
+            let port: i32 = row.try_get("port")?;
+
+            let in_pool = pools
+                .iter()
+                .any(|pool| pool.ip == ip && pool.contains_port(port));
+
+            if !in_pool {
+                continue;
+            }
+
+            let allocation_uuid: uuid::Uuid = row.try_get("uuid")?;
+            let created: chrono::NaiveDateTime = row.try_get("created")?;
+
+            allocations.push(ResponseAllocation {
+                uuid: allocation_uuid,
+                ip: ip.ip().to_string(),
+                ip_alias: row.try_get("ip_alias")?,
+                port,
+                notes: row.try_get("notes")?,
+                is_primary: context.primary_allocation_uuid == Some(allocation_uuid),
+                created: created.and_utc(),
+            });
+        }
+
         let mut response = Vec::with_capacity(pools.len());
         for pool in pools {
             let stats =
@@ -67,6 +122,7 @@ mod get {
 
         ApiResponse::new_serialized(Response {
             pools: response,
+            allocations,
             primary_allocation_uuid: context.primary_allocation_uuid,
         })
         .ok()

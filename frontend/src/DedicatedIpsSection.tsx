@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { httpErrorToHuman } from '@/api/axios.ts';
 import Button from '@/elements/buttons/Button.tsx';
+import FormattedTimestamp from '@/elements/time/FormattedTimestamp.tsx';
 import TitleCard from '@/elements/TitleCard.tsx';
 import { useServerCan } from '@/plugins/usePermissions.ts';
 import { useToast } from '@/providers/ToastProvider.tsx';
@@ -16,7 +17,6 @@ import {
   deleteDedicatedAllocation,
   formatPortRanges,
   getClientPools,
-  getServerAllocations,
 } from './api.ts';
 
 const HOST_ID = 'ember-dedicated-ips-host';
@@ -69,22 +69,6 @@ function useAnchorHost(id: string, anchorSelector: string): HTMLElement | null {
   }, [id, anchorSelector]);
 
   return host;
-}
-
-function relativeTime(value: string): string {
-  const then = new Date(value).getTime();
-  if (Number.isNaN(then)) {
-    return '—';
-  }
-
-  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
-  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'} ago`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
 function PoolRow({ pool, onChanged }: { pool: ClientPool; onChanged: () => void }) {
@@ -168,10 +152,10 @@ function Section() {
       return;
     }
 
-    Promise.all([getClientPools(server.uuid), getServerAllocations(server.uuid)])
-      .then(([poolData, allocationData]) => {
+    getClientPools(server.uuid)
+      .then((poolData) => {
         setPools(poolData.pools);
-        setAllocations(allocationData);
+        setAllocations(poolData.allocations);
       })
       .catch((err) => addToast(httpErrorToHuman(err), 'error'))
       .finally(() => setLoaded(true));
@@ -255,7 +239,9 @@ function Section() {
                       <code>{allocation.port}</code>
                     </Table.Td>
                     <Table.Td className='text-nowrap'>{allocation.notes ?? ''}</Table.Td>
-                    <Table.Td className='text-nowrap'>{relativeTime(allocation.created)}</Table.Td>
+                    <Table.Td className='text-nowrap'>
+                      <FormattedTimestamp timestamp={allocation.created} />
+                    </Table.Td>
                     <Table.Td className='w-10 text-center'>
                       {!allocation.is_primary && canDelete && (
                         <Button
