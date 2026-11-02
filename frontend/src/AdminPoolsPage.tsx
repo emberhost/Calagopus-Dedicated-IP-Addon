@@ -160,6 +160,8 @@ export default function DedicatedPoolsConfigurationPage() {
   const [loading, setLoading] = useState(true);
 
   const [server, setServer] = useState<ServerOption | null>(null);
+  const [pickerKey, setPickerKey] = useState(0);
+  const createRef = useRef<HTMLDivElement | null>(null);
   const [ip, setIp] = useState('');
   const [ipAlias, setIpAlias] = useState('');
   const [ranges, setRanges] = useState<PoolPayload['ranges']>([emptyRange()]);
@@ -240,6 +242,25 @@ export default function DedicatedPoolsConfigurationPage() {
       .finally(() => setSaving(false));
   };
 
+  const doDuplicate = (pool: AdminPool) => {
+    setServer({
+      uuid: pool.server_uuid,
+      name: pool.server_name,
+      short_id: pool.server_short_id,
+      owner: pool.owner,
+      node_name: pool.node_name,
+    });
+    setPickerKey((key) => key + 1);
+    setIp(pool.ip);
+    setIpAlias(pool.ip_alias ?? '');
+    setRanges(pool.port_ranges.map((range) => ({ ...range })));
+    setLimit(pool.allocation_limit);
+    setEnabled(pool.enabled);
+
+    addToast('Pool settings copied to the create form — change the IP and save.', 'info');
+    createRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const doToggle = (pool: AdminPool) => {
     setPoolEnabled(pool.id, !pool.enabled)
       .then(() => {
@@ -281,10 +302,11 @@ export default function DedicatedPoolsConfigurationPage() {
         </TitleCard>
       </div>
 
+      <div ref={createRef}>
       <TitleCard title='Create dedicated pool' icon={<FontAwesomeIcon icon={faPlus} />}>
         <Stack gap='md'>
           <div className='grid gap-4 md:grid-cols-2'>
-            <ServerPicker value={server} onChange={setServer} />
+            <ServerPicker key={pickerKey} value={server} onChange={setServer} />
             <TextInput
               label='Dedicated IP'
               placeholder='203.0.113.10'
@@ -320,6 +342,7 @@ export default function DedicatedPoolsConfigurationPage() {
           </Group>
         </Stack>
       </TitleCard>
+      </div>
 
       <TitleCard title='Configured pools' icon={<FontAwesomeIcon icon={faNetworkWired} />}>
         {loading ? (
@@ -372,6 +395,9 @@ export default function DedicatedPoolsConfigurationPage() {
                     </Table.Td>
                     <Table.Td>
                       <Group gap='xs' justify='flex-end'>
+                        <Button size='xs' variant='default' onClick={() => doDuplicate(pool)}>
+                          Duplicate
+                        </Button>
                         <Button size='xs' variant='default' onClick={() => openEdit(pool)}>
                           Edit
                         </Button>
