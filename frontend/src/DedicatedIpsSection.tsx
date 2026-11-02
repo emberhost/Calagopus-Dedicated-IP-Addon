@@ -203,7 +203,8 @@ function Section() {
   };
 
   return (
-    <TitleCard title='Dedicated IP' icon={<FontAwesomeIcon icon={faNetworkWired} />}>
+    <>
+      <TitleCard title='Dedicated IP' icon={<FontAwesomeIcon icon={faNetworkWired} />}>
       <Stack gap='md'>
         {pools.map((pool) => (
           <PoolRow key={pool.id} pool={pool} onChanged={reload} />
@@ -267,7 +268,12 @@ function Section() {
           </Table>
         </div>
       </Stack>
-    </TitleCard>
+      </TitleCard>
+
+      <div className='mt-6 mb-2 text-base font-semibold text-(--mantine-color-dimmed)'>
+        Default allocations
+      </div>
+    </>
   );
 }
 
