@@ -121,6 +121,8 @@ mod post {
         )
         .await?;
 
+        crate::models::sync_server_budget(&state.database, data.server_uuid).await?;
+
         ApiResponse::new_serialized(Response { id }).ok()
     }
 }

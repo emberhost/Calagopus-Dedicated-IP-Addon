@@ -23,13 +23,14 @@ mod delete {
     ) -> ApiResponseResult {
         permissions.has_admin_permission("servers.allocations")?;
 
-        let Some(_pool) = crate::models::pool_by_id(&state.database, pool_id).await? else {
+        let Some(pool) = crate::models::pool_by_id(&state.database, pool_id).await? else {
             return ApiResponse::error("Pool could not be found.")
                 .with_status(StatusCode::NOT_FOUND)
                 .ok();
         };
 
         crate::models::delete_pool(&state.database, pool_id).await?;
+        crate::models::sync_server_budget(&state.database, pool.server_uuid).await?;
 
         ApiResponse::new_serialized(serde_json::json!({})).ok()
     }
@@ -65,13 +66,14 @@ mod patch {
     ) -> ApiResponseResult {
         permissions.has_admin_permission("servers.allocations")?;
 
-        let Some(_pool) = crate::models::pool_by_id(&state.database, pool_id).await? else {
+        let Some(pool) = crate::models::pool_by_id(&state.database, pool_id).await? else {
             return ApiResponse::error("Pool could not be found.")
                 .with_status(StatusCode::NOT_FOUND)
                 .ok();
         };
 
         crate::models::set_pool_enabled(&state.database, pool_id, data.enabled).await?;
+        crate::models::sync_server_budget(&state.database, pool.server_uuid).await?;
 
         ApiResponse::new_serialized(serde_json::json!({})).ok()
     }
@@ -244,6 +246,8 @@ mod put {
             data.enabled.unwrap_or(pool.enabled),
         )
         .await?;
+
+        crate::models::sync_server_budget(&state.database, pool.server_uuid).await?;
 
         ApiResponse::new_serialized(serde_json::json!({})).ok()
     }

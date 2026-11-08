@@ -720,3 +720,108 @@ pub async fn pool_ip_taken_on_node(
 
     Ok(taken.is_some())
 }
+
+/// Recomputes a server's allocation budget as `base + sum(enabled pool limits)`
+/// so dedicated ports never eat into the server's own allocation quota.
+///
+/// `base_limit` is the administrator's intended regular quota; it is stored so
+/// pool changes are reversible. If the value in `servers.allocation_limit` no
+/// longer matches what we last wrote (an admin edited it by hand), the current
+/// value is adopted as the new total and re-based, so we never fight manual
+/// edits.
+pub async fn sync_server_budget(
+    database: &shared::database::Database,
+    server_uuid: Uuid,
+) -> Result<(), sqlx::Error> {
+    let reserved: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(allocation_limit), 0)
+        FROM dev_andyishereboi_dedicatedallocationpool_pools
+        WHERE server_uuid = $1 AND enabled = TRUE AND allocation_limit > 0
+        "#,
+    )
+    .bind(server_uuid)
+    .fetch_one(database.read())
+    .await?;
+
+    let current: Option<i32> = sqlx::query_scalar("SELECT allocation_limit FROM servers WHERE uuid = $1")
+        .bind(server_uuid)
+        .fetch_optional(database.read())
+        .await?;
+
+    let Some(current) = current else {
+        // Server is gone; nothing to budget.
+        return Ok(());
+    };
+
+    let stored: Option<(i32, i32)> = sqlx::query_as(
+        "SELECT base_limit, reserved_limit FROM dev_andyishereboi_dedicatedallocationpool_budgets
+         WHERE server_uuid = $1",
+    )
+    .bind(server_uuid)
+    .fetch_optional(database.read())
+    .await?;
+
+    let reserved_i32 = i32::try_from(reserved).unwrap_or(i32::MAX);
+
+    let base = match stored {
+        None => current,
+        Some((base, previous_reserved)) => {
+            let expected = base.saturating_add(previous_reserved);
+            if current == expected {
+                base
+            } else {
+                current.saturating_sub(reserved_i32).max(0)
+            }
+        }
+    };
+
+    let total = base.saturating_add(reserved_i32);
+
+    if total != current {
+        sqlx::query("UPDATE servers SET allocation_limit = $2 WHERE uuid = $1")
+            .bind(server_uuid)
+            .bind(total)
+            .execute(database.write())
+            .await?;
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO dev_andyishereboi_dedicatedallocationpool_budgets
+            (server_uuid, base_limit, reserved_limit, updated)
+        VALUES ($1, $2, $3, NOW())
+        ON CONFLICT (server_uuid)
+        DO UPDATE SET base_limit = $2, reserved_limit = $3, updated = NOW()
+        "#,
+    )
+    .bind(server_uuid)
+    .bind(base)
+    .bind(reserved_i32)
+    .execute(database.write())
+    .await?;
+
+    Ok(())
+}
+
+/// Re-syncs every server that has pools or a stored budget. Run on startup so
+/// the numbers self-heal after manual edits or a crashed update.
+pub async fn sync_all_budgets(database: &shared::database::Database) -> Result<(), sqlx::Error> {
+    let servers: Vec<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT server_uuid FROM dev_andyishereboi_dedicatedallocationpool_pools
+        UNION
+        SELECT server_uuid FROM dev_andyishereboi_dedicatedallocationpool_budgets
+        "#,
+    )
+    .fetch_all(database.read())
+    .await?;
+
+    for server_uuid in servers {
+        if let Err(err) = sync_server_budget(database, server_uuid).await {
+            tracing::warn!(%server_uuid, %err, "failed to sync dedicated allocation budget");
+        }
+    }
+
+    Ok(())
+}

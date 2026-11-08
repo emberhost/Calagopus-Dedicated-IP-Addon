@@ -2,7 +2,7 @@ use shared::{
     State,
     extensions::{Extension, ExtensionRouteBuilder},
     models::{
-        DeletableModel, ListenerPriority,
+        DeletableModel, ListenerPriority, UpdatableModel,
         server::Server,
         server_allocation::ServerAllocation,
     },
@@ -18,7 +18,14 @@ pub struct ExtensionStruct;
 
 #[async_trait::async_trait]
 impl Extension for ExtensionStruct {
-    async fn initialize(&mut self, _state: State) {
+    async fn initialize(&mut self, state: State) {
+        let database = state.database.clone();
+        tokio::spawn(async move {
+            if let Err(err) = crate::models::sync_all_budgets(&database).await {
+                tracing::warn!(%err, "failed to sync dedicated allocation budgets");
+            }
+        });
+
         // Deleting a dedicated allocation from the panel's table must remove the
         // node allocation too, otherwise the port stays free on the node and can
         // be handed to another server.
@@ -100,6 +107,65 @@ impl Extension for ExtensionStruct {
                         "#,
                     )
                     .bind(server.uuid)
+                    .execute(&mut **transaction)
+                    .await?;
+
+                    Ok(())
+                })
+            },
+        );
+
+        // If an administrator (or the API) changes the server's allocation limit,
+        // treat the value they typed as the *regular* quota and add the pool
+        // budget back on top, so the panel keeps showing regular + dedicated.
+        Server::register_update_handler(
+            ListenerPriority::Normal,
+            |server, _options, _query_builder, _state, transaction| {
+                Box::pin(async move {
+                    let database_value: Option<i32> = sqlx::query_scalar(
+                        "SELECT allocation_limit FROM servers WHERE uuid = $1",
+                    )
+                    .bind(server.uuid)
+                    .fetch_optional(&mut **transaction)
+                    .await?;
+
+                    let Some(database_value) = database_value else {
+                        return Ok(());
+                    };
+
+                    let requested = server.allocation_limit;
+                    if requested == database_value {
+                        return Ok(());
+                    }
+
+                    let reserved: i64 = sqlx::query_scalar(
+                        r#"
+                        SELECT COALESCE(SUM(allocation_limit), 0)
+                        FROM dev_andyishereboi_dedicatedallocationpool_pools
+                        WHERE server_uuid = $1 AND enabled = TRUE AND allocation_limit > 0
+                        "#,
+                    )
+                    .bind(server.uuid)
+                    .fetch_one(&mut **transaction)
+                    .await?;
+
+                    let reserved = i32::try_from(reserved).unwrap_or(i32::MAX);
+                    let base = requested.max(0);
+
+                    server.allocation_limit = base.saturating_add(reserved);
+
+                    sqlx::query(
+                        r#"
+                        INSERT INTO dev_andyishereboi_dedicatedallocationpool_budgets
+                            (server_uuid, base_limit, reserved_limit, updated)
+                        VALUES ($1, $2, $3, NOW())
+                        ON CONFLICT (server_uuid)
+                        DO UPDATE SET base_limit = $2, reserved_limit = $3, updated = NOW()
+                        "#,
+                    )
+                    .bind(server.uuid)
+                    .bind(base)
+                    .bind(reserved)
                     .execute(&mut **transaction)
                     .await?;
 
