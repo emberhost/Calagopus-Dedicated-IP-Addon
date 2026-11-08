@@ -2,7 +2,7 @@
 name = "dev_andyishereboi_dedicatedallocationpool"
 description = "Dedicated IP allocation pools for client servers (port of the Blueprint addon by NaysKutzu)."
 authors = ["andyishereboi"]
-version = "1.0.0"
+version = "1.1.0"
 edition = { workspace = true }
 
 [dependencies]
