@@ -3,6 +3,7 @@ use shared::{
     extensions::{Extension, ExtensionRouteBuilder},
     models::{
         DeletableModel, ListenerPriority,
+        server::Server,
         server_allocation::ServerAllocation,
     },
 };
@@ -18,10 +19,9 @@ pub struct ExtensionStruct;
 #[async_trait::async_trait]
 impl Extension for ExtensionStruct {
     async fn initialize(&mut self, _state: State) {
-        // Panel-side deletion of a server allocation only removes the
-        // `server_allocations` link; the node allocation stays behind and can be
-        // handed to another server. For ports that belong to a dedicated pool we
-        // remove the node allocation as well, so the port is gone from the node.
+        // Deleting a dedicated allocation from the panel's table must remove the
+        // node allocation too, otherwise the port stays free on the node and can
+        // be handed to another server.
         ServerAllocation::register_delete_handler(
             ListenerPriority::Normal,
             |allocation, _options, _state, transaction| {
@@ -37,7 +37,6 @@ impl Extension for ExtensionStruct {
                         return Ok(());
                     };
 
-                    // Never touch the server's primary allocation.
                     let primary: Option<uuid::Uuid> =
                         sqlx::query_scalar("SELECT allocation_uuid FROM servers WHERE uuid = $1")
                             .bind(server_uuid)
@@ -73,6 +72,36 @@ impl Extension for ExtensionStruct {
                         .bind(allocation.uuid)
                         .execute(&mut **transaction)
                         .await?;
+
+                    Ok(())
+                })
+            },
+        );
+
+        // Deleting a server takes its pools (FK cascade) and its allocations, but
+        // the node allocations on those pool IPs would survive as free ports. Purge
+        // every port covered by the server's pools.
+        Server::register_delete_handler(
+            ListenerPriority::Lowest,
+            |server, _options, _state, transaction| {
+                Box::pin(async move {
+                    sqlx::query(
+                        r#"
+                        DELETE FROM node_allocations na
+                        USING dev_andyishereboi_dedicatedallocationpool_pools p
+                        WHERE
+                            p.server_uuid = $1
+                            AND na.ip = p.ip
+                            AND EXISTS (
+                                SELECT 1
+                                FROM jsonb_array_elements(p.port_ranges) AS r
+                                WHERE na.port BETWEEN (r ->> 'start')::int AND (r ->> 'end')::int
+                            )
+                        "#,
+                    )
+                    .bind(server.uuid)
+                    .execute(&mut **transaction)
+                    .await?;
 
                     Ok(())
                 })

@@ -17,6 +17,7 @@ import { httpErrorToHuman } from '@/api/axios.ts';
 import Button from '@/elements/buttons/Button.tsx';
 import Spinner from '@/elements/Spinner.tsx';
 import TitleCard from '@/elements/TitleCard.tsx';
+import { useAdminCan } from '@/plugins/usePermissions.ts';
 import { useToast } from '@/providers/ToastProvider.tsx';
 import {
   AdminPool,
@@ -154,6 +155,7 @@ function RangeEditor({
 
 export default function DedicatedPoolsConfigurationPage() {
   const { addToast } = useToast();
+  const canManage = useAdminCan('servers.allocations');
 
   const [pools, setPools] = useState<AdminPool[]>([]);
   const [summary, setSummary] = useState({ pools: 0, enabled: 0, assigned: 0 });
@@ -336,7 +338,7 @@ export default function DedicatedPoolsConfigurationPage() {
               checked={enabled}
               onChange={(event) => setEnabled(event.currentTarget.checked)}
             />
-            <Button loading={saving} onClick={doCreate}>
+            <Button loading={saving} disabled={!canManage} onClick={doCreate}>
               Create pool
             </Button>
           </Group>
@@ -395,16 +397,37 @@ export default function DedicatedPoolsConfigurationPage() {
                     </Table.Td>
                     <Table.Td>
                       <Group gap='xs' justify='flex-end'>
-                        <Button size='xs' variant='default' onClick={() => doDuplicate(pool)}>
+                        <Button
+                          size='xs'
+                          variant='default'
+                          disabled={!canManage}
+                          onClick={() => doDuplicate(pool)}
+                        >
                           Duplicate
                         </Button>
-                        <Button size='xs' variant='default' onClick={() => openEdit(pool)}>
+                        <Button
+                          size='xs'
+                          variant='default'
+                          disabled={!canManage}
+                          onClick={() => openEdit(pool)}
+                        >
                           Edit
                         </Button>
-                        <Button size='xs' variant='default' onClick={() => doToggle(pool)}>
+                        <Button
+                          size='xs'
+                          variant='default'
+                          disabled={!canManage}
+                          onClick={() => doToggle(pool)}
+                        >
                           {pool.enabled ? 'Disable' : 'Enable'}
                         </Button>
-                        <Button size='xs' color='red' variant='light' onClick={() => doDelete(pool)}>
+                        <Button
+                          size='xs'
+                          color='red'
+                          variant='light'
+                          disabled={!canManage}
+                          onClick={() => doDelete(pool)}
+                        >
                           Delete
                         </Button>
                       </Group>
@@ -453,7 +476,7 @@ export default function DedicatedPoolsConfigurationPage() {
             <Button variant='default' onClick={() => setEditing(null)}>
               Cancel
             </Button>
-            <Button loading={saving} onClick={doUpdate}>
+            <Button loading={saving} disabled={!canManage} onClick={doUpdate}>
               Save changes
             </Button>
           </Group>

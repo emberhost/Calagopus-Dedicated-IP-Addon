@@ -187,6 +187,17 @@ mod post {
                 .ok();
         };
 
+        // Serialise assignments on this pool so the limit cannot be bypassed by
+        // two simultaneous requests (mirrors the panel's own allocation lock).
+        let _lock = state
+            .cache
+            .lock(
+                format!("dedicatedips::{}::{}", server.uuid, pool.id),
+                Some(30),
+                Some(5000),
+            )
+            .await?;
+
         let allocation_uuid = match crate::models::allocate_port(
             &state.database,
             server.uuid,
@@ -283,12 +294,7 @@ mod delete {
     ) -> ApiResponseResult {
         permissions.has_server_permission("allocations.delete")?;
 
-        match crate::models::delete_dedicated_allocation(
-            &state.database,
-            server.uuid,
-            allocation_uuid,
-        )
-        .await
+        match crate::models::delete_dedicated_allocation(&state, server.uuid, allocation_uuid).await
         {
             Ok(()) => {}
             Err(crate::models::DeleteError::NotFound) => {
@@ -307,6 +313,9 @@ mod delete {
                     .ok();
             }
             Err(crate::models::DeleteError::Database(err)) => return Err(err.into()),
+            Err(crate::models::DeleteError::Internal(err)) => {
+                return Err(anyhow::anyhow!(err).into());
+            }
         }
 
         activity_logger

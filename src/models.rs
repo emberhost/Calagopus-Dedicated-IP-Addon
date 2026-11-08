@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use shared::models::{node_allocation::NodeAllocation, server_allocation::ServerAllocation};
 use sqlx::{Row, postgres::PgRow, types::ipnetwork::IpNetwork};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -592,42 +593,37 @@ pub async fn allocate_port(
                 }
                 Some(_) => return Err(AllocateError::PortTakenByOther),
                 None => {
-                    sqlx::query(
-                        "INSERT INTO server_allocations (server_uuid, allocation_uuid) VALUES ($1, $2)",
-                    )
-                    .bind(server_uuid)
-                    .bind(uuid)
-                    .execute(database.write())
-                    .await?;
+                    ServerAllocation::create(database, server_uuid, uuid)
+                        .await
+                        .map_err(|err| AllocateError::Internal(err.to_string()))?;
 
                     uuid
                 }
             }
         }
         None => {
-            let row = sqlx::query(
-                r#"
-                INSERT INTO node_allocations (node_uuid, ip, ip_alias, port)
-                VALUES ($1, $2, $3, $4)
-                RETURNING uuid
-                "#,
+            NodeAllocation::create(
+                database,
+                context.node_uuid,
+                &pool.ip,
+                pool.ip_alias.as_deref(),
+                port,
+            )
+            .await
+            .map_err(|err| AllocateError::Internal(err.to_string()))?;
+
+            let uuid: Uuid = sqlx::query_scalar(
+                "SELECT uuid FROM node_allocations WHERE node_uuid = $1 AND ip = $2 AND port = $3",
             )
             .bind(context.node_uuid)
             .bind(pool.ip)
-            .bind(pool.ip_alias.clone())
             .bind(port)
-            .fetch_one(database.write())
+            .fetch_one(database.read())
             .await?;
 
-            let uuid: Uuid = row.get("uuid");
-
-            sqlx::query(
-                "INSERT INTO server_allocations (server_uuid, allocation_uuid) VALUES ($1, $2)",
-            )
-            .bind(server_uuid)
-            .bind(uuid)
-            .execute(database.write())
-            .await?;
+            ServerAllocation::create(database, server_uuid, uuid)
+                .await
+                .map_err(|err| AllocateError::Internal(err.to_string()))?;
 
             uuid
         }
@@ -641,6 +637,7 @@ pub enum DeleteError {
     PrimaryAllocation,
     NotInPool,
     Database(sqlx::Error),
+    Internal(String),
 }
 
 impl From<sqlx::Error> for DeleteError {
@@ -650,53 +647,76 @@ impl From<sqlx::Error> for DeleteError {
 }
 
 pub async fn delete_dedicated_allocation(
-    database: &shared::database::Database,
+    state: &shared::State,
     server_uuid: Uuid,
     allocation_uuid: Uuid,
 ) -> Result<(), DeleteError> {
-    let row = sqlx::query(
-        r#"
-        SELECT na.ip, na.port, s.allocation_uuid AS primary_allocation_uuid
-        FROM server_allocations sa
-        JOIN node_allocations na ON na.uuid = sa.allocation_uuid
-        JOIN servers s ON s.uuid = sa.server_uuid
-        WHERE sa.server_uuid = $1 AND sa.allocation_uuid = $2
-        "#,
-    )
-    .bind(server_uuid)
-    .bind(allocation_uuid)
-    .fetch_optional(database.read())
-    .await?;
+    use shared::models::DeletableModel as _;
 
-    let Some(row) = row else {
+    let Some(allocation) = ServerAllocation::by_server_uuid_uuid(
+        &state.database,
+        server_uuid,
+        allocation_uuid,
+    )
+    .await
+    .map_err(|err| DeleteError::Internal(err.to_string()))?
+    else {
         return Err(DeleteError::NotFound);
     };
 
-    let primary: Option<Uuid> = row.get("primary_allocation_uuid");
+    let primary: Option<Uuid> =
+        sqlx::query_scalar("SELECT allocation_uuid FROM servers WHERE uuid = $1")
+            .bind(server_uuid)
+            .fetch_optional(state.database.read())
+            .await?;
+
     if primary == Some(allocation_uuid) {
         return Err(DeleteError::PrimaryAllocation);
     }
 
-    let ip: IpNetwork = row.get("ip");
-    let port: i32 = row.get("port");
-
-    let pools = enabled_pools_for_server(database, server_uuid).await?;
-    let in_pool = pools.iter().any(|pool| pool.ip == ip && pool.contains_port(port));
+    let pools = enabled_pools_for_server(&state.database, server_uuid).await?;
+    let in_pool = pools
+        .iter()
+        .any(|pool| pool.ip == allocation.allocation.ip && pool.contains_port(allocation.allocation.port));
 
     if !in_pool {
         return Err(DeleteError::NotInPool);
     }
 
-    sqlx::query("DELETE FROM server_allocations WHERE allocation_uuid = $1 AND server_uuid = $2")
-        .bind(allocation_uuid)
-        .bind(server_uuid)
-        .execute(database.write())
-        .await?;
-
-    sqlx::query("DELETE FROM node_allocations WHERE uuid = $1")
-        .bind(allocation_uuid)
-        .execute(database.write())
-        .await?;
+    // Goes through the model so the panel's delete handlers run (the extension
+    // registers one that removes the node allocation for pool ports).
+    allocation
+        .delete(state, ())
+        .await
+        .map_err(|err| DeleteError::Internal(err.to_string()))?;
 
     Ok(())
+}
+
+/// True when another pool (on the same node) already uses this IP.
+pub async fn pool_ip_taken_on_node(
+    database: &shared::database::Database,
+    server_uuid: Uuid,
+    ip: IpNetwork,
+    exclude_pool_id: Option<i64>,
+) -> Result<bool, sqlx::Error> {
+    let taken: Option<i64> = sqlx::query_scalar(
+        r#"
+        SELECT p.id
+        FROM dev_andyishereboi_dedicatedallocationpool_pools p
+        JOIN servers s ON s.uuid = p.server_uuid
+        WHERE
+            p.ip = $2
+            AND s.node_uuid = (SELECT node_uuid FROM servers WHERE uuid = $1)
+            AND ($3::bigint IS NULL OR p.id <> $3)
+        LIMIT 1
+        "#,
+    )
+    .bind(server_uuid)
+    .bind(ip)
+    .bind(exclude_pool_id)
+    .fetch_optional(database.read())
+    .await?;
+
+    Ok(taken.is_some())
 }

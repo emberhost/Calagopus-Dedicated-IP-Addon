@@ -45,7 +45,14 @@ mod post {
         permissions.has_admin_permission("servers.allocations")?;
 
         let ip: std::net::IpAddr = match data.ip.parse() {
-            Ok(ip) => ip,
+            Ok(ip @ std::net::IpAddr::V4(_)) => ip,
+            Ok(std::net::IpAddr::V6(_)) => {
+                return ApiResponse::error(
+                    "Only IPv4 addresses are supported for dedicated pools.",
+                )
+                .with_status(StatusCode::BAD_REQUEST)
+                .ok();
+            }
             Err(_) => {
                 return ApiResponse::error("The dedicated IP is not a valid IP address.")
                     .with_status(StatusCode::BAD_REQUEST)
@@ -73,6 +80,16 @@ mod post {
 
         let ip = IpNetwork::new(ip, 32)
             .map_err(|err| anyhow::anyhow!("invalid IP address: {err}"))?;
+
+        if crate::models::pool_ip_taken_on_node(&state.database, data.server_uuid, ip, None)
+            .await?
+        {
+            return ApiResponse::error(
+                "Another server on this node already has a dedicated pool for that IP.",
+            )
+            .with_status(StatusCode::BAD_REQUEST)
+            .ok();
+        }
 
         let exists: Option<i64> = sqlx::query_scalar(
             r#"
